@@ -7,10 +7,28 @@ import 'package:unsure/src/range.dart';
 
 // ignore_for_file: omit_local_variable_types
 
+Parser<String> _stringIgnoreCase(String str) {
+  return str
+      .split('')
+      .map((c) {
+        final lower = c.toLowerCase();
+        final upper = c.toUpperCase();
+        if (lower != upper) {
+          return pattern('$lower$upper');
+        }
+        return char(c);
+      })
+      .toSequenceParser()
+      .flatten();
+}
+
 class FormulaParser {
   /// Pre-existing variables. For example, this formula may be merely
   /// `x + 1~2`, where `x` is defined elsewhere.
   final Map<String, FormulaAst> variables;
+
+  /// Optional value provider for runtime variable evaluation (e.g. inside a Napkin).
+  final VariableValueProvider? valueProvider;
 
   /// The cached instance of the parser.
   Parser? _formulaParser;
@@ -19,7 +37,10 @@ class FormulaParser {
   /// always produces the same result.
   final Random? random;
 
-  FormulaParser({Iterable<FormulaAst> variables = const [], this.random})
+  FormulaParser(
+      {Iterable<FormulaAst> variables = const [],
+      this.random,
+      this.valueProvider})
       : variables = _extractVariableMap(variables);
 
   /// Construct the parser, with caching.
@@ -32,10 +53,13 @@ class FormulaParser {
 
     // Variables have the highest priority.
     // Take every variable and make a string parser from it.
-    final variableParsers = variables.keys
-        .map((key) => string(key)
-            .trim()
-            .map((value) => VariableNode(key, variables[key]!)))
+    final identifierEnd = pattern('a-zA-Z0-9_').not();
+    final names = variables.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    final variableParsers = names
+        .map((key) => string(key).skip(after: identifierEnd).trim().map(
+            (value) => VariableNode(key, variables[key]!,
+                valueProvider: valueProvider)))
         .toList(growable: false);
 
     // Numbers and parenthesis are just a tad down from variables.
@@ -46,16 +70,49 @@ class FormulaParser {
         .trim()
         .map((a) => NumberNode(double.parse(a)));
 
+    // Built-in constants (pi, tau, e)
+    Parser<NumberNode> constant(String name, double value) =>
+        _stringIgnoreCase(name)
+            .skip(after: identifierEnd)
+            .trim()
+            .map((_) => NumberNode(value));
+
+    // Multi-argument functions: min(a, b), max(a, b)
+    final minParser = _stringIgnoreCase('min(')
+        .trim()
+        .seq(builder.loopback)
+        .seq(char(',').trim())
+        .seq(builder.loopback)
+        .seq(char(')').trim())
+        .map((values) =>
+            MinFunctionNode(values[1] as AstNode, values[3] as AstNode));
+
+    final maxParser = _stringIgnoreCase('max(')
+        .trim()
+        .seq(builder.loopback)
+        .seq(char(',').trim())
+        .seq(builder.loopback)
+        .seq(char(')').trim())
+        .map((values) =>
+            MaxFunctionNode(values[1] as AstNode, values[3] as AstNode));
+
     // Primitives
     builder.primitive(numberParser);
+    builder.primitive(minParser);
+    builder.primitive(maxParser);
     for (final parser in variableParsers) {
       builder.primitive(parser);
     }
+    builder.primitive(constant('pi', pi));
+    builder.primitive(constant('tau', pi * 2));
+    builder.primitive(constant('e', e));
     builder.group().wrapper<String, String>(
           char('(').trim(),
           char(')').trim(),
           (l, a, r) => ParensNode(a),
         );
+
+    _registerFunctions(builder);
 
     // negation is a prefix operator
     builder.group().prefix<String>(
@@ -64,12 +121,12 @@ class FormulaParser {
         );
 
     // The range operator is left associative and very high-priority.
-    builder.group().left<String>(char('~').trim(), (a, op, b) {
+    builder.group().left(char('~').token().trim(), (a, op, b) {
       if (a.isStochastic) {
-        throw ArgumentError('Cannot create a range with stochastic start: $a');
+        throw RangeBoundError(op.start, 'start');
       }
       if (b.isStochastic) {
-        throw ArgumentError('Cannot create a range with stochastic end: $b');
+        throw RangeBoundError(op.start, 'end');
       }
       final aValue = a.emit();
       final bValue = b.emit();
@@ -84,13 +141,13 @@ class FormulaParser {
 
     // The normal distribution operator is left associative
     // and very high-priority. Example: 10+-2
-    builder.group().left<String>(
-        [string('+-'), char('±')].toChoiceParser().trim(), (a, op, b) {
+    builder.group().left(
+        [string('+-'), char('±')].toChoiceParser().token().trim(), (a, op, b) {
       if (a.isStochastic) {
-        throw ArgumentError('Cannot create a range with stochastic start: $a');
+        throw RangeBoundError(op.start, 'start');
       }
       if (b.isStochastic) {
-        throw ArgumentError('Cannot create a range with stochastic end: $b');
+        throw RangeBoundError(op.start, 'end');
       }
       final aValue = a.emit();
       final bValue = b.emit();
@@ -109,50 +166,6 @@ class FormulaParser {
       ..postfix(pattern('kK').trim(), (a, op) => ConstantMultipleNode(a, 1000))
       ..postfix(
           pattern('mM').trim(), (a, op) => ConstantMultipleNode(a, 1000000));
-
-    // TODO: add a +- parser
-
-    // Math functions.
-    // TODO: take more from Excel / Google Spreadsheets: MOD(), POWER(),
-    //       CEILING(), FLOOR(), LOG(), LN(), LOG10() EXP(), SIGN(), POW(),
-    //       ABS(), CLAMP()
-    //       FV(), PV(), PMT(), PPMT(), NPER(), RATE(), EFFECT(),
-    //       NOMINAL(), SLN()
-    //       PI, E, TAU
-    builder.group()
-      ..wrapper(
-          pattern('sS')
-              .seq(pattern('qQ'))
-              .seq(pattern('rR'))
-              .seq(pattern('tT'))
-              .seq(char('('))
-              .trim(),
-          char(')').trim(),
-          (l, a, r) => SquareRootFunctionNode(a))
-      ..wrapper(
-          pattern('sS')
-              .seq(pattern('iI'))
-              .seq(pattern('nN'))
-              .seq(char('('))
-              .trim(),
-          char(')').trim(),
-          (l, a, r) => SineFunctionNode(a))
-      ..wrapper(
-          pattern('cC')
-              .seq(pattern('oO'))
-              .seq(pattern('sS'))
-              .seq(char('('))
-              .trim(),
-          char(')').trim(),
-          (l, a, r) => CosineFunctionNode(a))
-      ..wrapper(
-          pattern('tT')
-              .seq(pattern('aA'))
-              .seq(pattern('nN'))
-              .seq(char('('))
-              .trim(),
-          char(')').trim(),
-          (l, a, r) => TangentFunctionNode(a));
 
     // power is right-associative
     builder.group().right<String>(
@@ -188,6 +201,27 @@ class FormulaParser {
 
     _formulaParser = builder.build().end();
     return _formulaParser!;
+  }
+
+  static void _registerFunctions(ExpressionBuilder<AstNode> builder) {
+    final group = builder.group();
+    void register(String name, AstNode Function(AstNode) create) {
+      group.wrapper(_stringIgnoreCase('$name(').trim(), char(')').trim(),
+          (l, a, r) => create(a));
+    }
+
+    register('sqrt', SquareRootFunctionNode.new);
+    register('sin', SineFunctionNode.new);
+    register('cos', CosineFunctionNode.new);
+    register('tan', TangentFunctionNode.new);
+    register('abs', AbsFunctionNode.new);
+    register('exp', ExpFunctionNode.new);
+    register('log10', Log10FunctionNode.new);
+    register('log', LogFunctionNode.new);
+    register('ln', LogFunctionNode.new);
+    register('floor', FloorFunctionNode.new);
+    register('ceil', CeilFunctionNode.new);
+    register('round', RoundFunctionNode.new);
   }
 
   /// Parses [string] (a mathematical formula) and returns the [FormulaAst].

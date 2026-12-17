@@ -2,6 +2,10 @@ import 'package:test/test.dart';
 import 'package:unsure/unsure.dart';
 
 void main() {
+  test('rejects empty samples', () {
+    expect(() => Calculation.computeResult([]), throwsArgumentError);
+  });
+
   test('works for simple input', () {
     var parser = FormulaParser();
     var formula = parser.parseString('1000 + 2~4');

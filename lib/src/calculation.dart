@@ -16,8 +16,16 @@ class Calculation {
   Result run() {
     // TODO: count invalid results. If most results are invalid, return
     //       a non-stochastic result. Test: sqrt(-100~-1) => NaN.
-    var results =
+    final results =
         List<double>.generate(iterations, (_) => formula(), growable: false);
+    return computeResult(results);
+  }
+
+  static Result computeResult(List<double> rawResults) {
+    if (rawResults.isEmpty) {
+      throw ArgumentError.value(rawResults, 'rawResults', 'Must not be empty');
+    }
+    var results = List<double>.from(rawResults, growable: false);
     results.sort();
 
     var invalidValuesCount = 0;
@@ -29,7 +37,7 @@ class Calculation {
       }
     }
 
-    if (invalidValuesCount / iterations > Result.invalidThreshold) {
+    if (invalidValuesCount / results.length > Result.invalidThreshold) {
       // Bail out early.
       return Result.invalid(representativeInvalidValue);
     }
@@ -44,7 +52,13 @@ class Calculation {
 
     var length = results.length;
 
-    var stat = Statistic.from(results);
+    // Statistic.from requires two samples. A single observation has no
+    // defined sample standard deviation, but all its percentiles are known.
+    final first = results.first;
+    final stat = length == 1
+        ? Statistic(
+            1, first, first, first, first, first, double.nan, first, first)
+        : Statistic.from(results);
 
     // https://en.wikipedia.org/wiki/68%E2%80%9395%E2%80%9399.7_rule
     const percentage2Standard = 95.45;
@@ -81,15 +95,18 @@ class Calculation {
         hadInvalidValues, percentiles, confidences, histogram);
   }
 
-  List<Confidence> _computeConfidences(List<double> results) {
+  static List<Confidence> _computeConfidences(List<double> results) {
+    double quantile(double p) =>
+        results[(results.length * p).round().clamp(0, results.length - 1)];
+
     return List<Confidence>.generate(101, (confidence) {
       if (confidence == 100) {
         return Confidence(100, double.negativeInfinity, double.infinity);
       }
 
       var padding = (1 - confidence / 100) / 2;
-      var minimum = results[(results.length * padding).round()];
-      var maximum = results[(results.length * (1 - padding)).round()];
+      var minimum = quantile(padding);
+      var maximum = quantile(1 - padding);
 
       return Confidence(confidence, minimum, maximum);
     });

@@ -110,6 +110,51 @@ void main() {
       expect(formula.emit(), 0.1);
     });
 
+    test('parses abs function', () {
+      var formula = parser.parseString('abs(-42)');
+      expect(formula.isStochastic, isFalse);
+      expect(formula.emit(), 42);
+    });
+
+    test('function calls bind before negation, ranges and suffixes', () {
+      expect(parser.parseString('-abs(-5)').emit(), -5);
+      expect(parser.parseString('-exp(0)').emit(), -1);
+      expect(parser.parseString('round(2.1)K').emit(), 2000);
+      expect(parser.parseString('floor(1.5)~ceil(4.2)').emit(),
+          inInclusiveRange(1, 5));
+    });
+
+    test('parses exp function', () {
+      var formula = parser.parseString('exp(0)');
+      expect(formula.isStochastic, isFalse);
+      expect(formula.emit(), 1);
+    });
+
+    test('parses floor, ceil, round functions', () {
+      expect(parser.parseString('floor(4.9)').emit(), 4);
+      expect(parser.parseString('ceil(4.1)').emit(), 5);
+      expect(parser.parseString('round(4.6)').emit(), 5);
+    });
+
+    test('parses log and ln functions', () {
+      expect(parser.parseString('log(e)').emit(), closeTo(1, 0.0001));
+      expect(parser.parseString('ln(e)').emit(), closeTo(1, 0.0001));
+      expect(parser.parseString('log10(1000)').emit(), closeTo(3, 0.0001));
+    });
+
+    test('parses min and max functions', () {
+      expect(parser.parseString('min(10, 20)').emit(), 10);
+      expect(parser.parseString('max(10, 20)').emit(), 20);
+      expect(parser.parseString('min(5 + 5, 2 * 3)').emit(), 6);
+    });
+
+    test('parses constants pi, tau, e', () {
+      expect(parser.parseString('pi').emit(), closeTo(3.14159, 0.0001));
+      expect(parser.parseString('tau').emit(), closeTo(6.28318, 0.0001));
+      expect(parser.parseString('e').emit(), closeTo(2.71828, 0.0001));
+      expect(parser.parseString('2 * pi').emit(), closeTo(6.28318, 0.0001));
+    });
+
     test('parses K', () {
       var formula = parser.parseString('42K');
 

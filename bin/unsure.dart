@@ -1,23 +1,48 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:unsure/unsure.dart';
 
-Future<int> main(List<String> args) async {
+Future<void> main(List<String> args) async {
+  exitCode = await run(args);
+}
+
+Future<int> run(List<String> args) async {
   final argParser = ArgParser();
 
   argParser
     ..addFlag('help',
         abbr: 'h', help: 'Print this help information.', negatable: false)
+    ..addFlag('verbose',
+        abbr: 'v',
+        help: 'Show all evaluated variable assignments.',
+        negatable: false)
     ..addFlag('percentiles',
-        abbr: 'p', help: 'Show a table of percentiles.', negatable: false)
-    ..addFlag('histogram', help: 'Show the histogram.', defaultsTo: true)
+        abbr: 'p',
+        help: 'Show a table of percentiles for stochastic results.',
+        negatable: false)
+    ..addFlag('histogram',
+        help: 'Show the histogram for stochastic results.', defaultsTo: false)
     ..addFlag('padding',
         help: 'Pads the result so it stands out more in the terminal.',
-        defaultsTo: true);
+        defaultsTo: false);
 
-  final argResults = argParser.parse(args);
-  final formulaString = argResults.rest.join(' ').trim();
+  final ArgResults argResults;
+  try {
+    argResults = argParser.parse(args);
+  } on FormatException catch (e) {
+    stderr.writeln('Argument error: ${e.message}');
+    stderr.writeln(argParser.usage);
+    return 2;
+  }
+
+  var formulaString = argResults.rest.join(' ').trim();
+
+  if (!argResults.flag('help') && formulaString.isEmpty && !stdin.hasTerminal) {
+    formulaString = (await stdin.transform(utf8.decoder).join()).trim();
+  }
 
   if (argResults['help'] || formulaString.isEmpty) {
     print(_help);
@@ -25,65 +50,65 @@ Future<int> main(List<String> args) async {
     return 2;
   }
 
-  final parser = FormulaParser();
-  final formula = parser.parseString(formulaString);
+  final napkin = const NapkinParser().parse(formulaString);
 
-  // Show a simple result for formulas that include no uncertainty.
-  if (!formula.isStochastic) {
-    final value = formula.emit();
-    final formatter = Formatter(
-        value == 0 ? [0.0, 1.0] : [value, value * 0.95, value * 1.05]);
-    final valueString = formatter.format(value);
-
-    if (argResults['padding']) {
-      print('\n\t$valueString\n');
-      print('Well, that was easy. You seem to be very sure about your inputs.');
-    } else {
-      print(valueString);
+  if (napkin.wasFailure) {
+    stderr.writeln('Parse error: ${napkin.failureMessage}');
+    if (napkin.failureBuffer.isNotEmpty) {
+      stderr.writeln('  ${napkin.failureBuffer}');
+      final position =
+          napkin.failurePosition.clamp(0, napkin.failureBuffer.length);
+      stderr.writeln('  ${' ' * position}^');
     }
-
-    return 0;
+    return 1;
   }
 
-  final calculation = Calculation(formula.emit);
-  final result = calculation.run();
+  final result = napkin.run();
+
+  final output = argResults['verbose'] ? result.verbose : result.simple;
+
   if (argResults['padding']) {
-    print('\n\t${result.simple}\n');
-    if (result.isInvalid) {
-      print('Warning: Most or all of the results of this computation '
-          'were invalid values (infinity, not-a-number). '
-          'It doesn\'t make sense to run statistics on this formula.');
-    } else if (result.hadInvalidValues) {
-      print('Warning: Some of the results were invalid values '
-          '(infinity, not-a-number). These were simply ignored in computing '
-          'the final result.\n');
-    }
+    print('\n\t$output\n');
   } else {
-    print(result.simple);
+    print(output);
   }
 
   if (argResults['histogram'] &&
-      !result.isInvalid &&
-      result.histogram != null) {
+      result.isStochastic &&
+      result.finalResult != null &&
+      !result.finalResult!.isInvalid &&
+      result.finalResult!.histogram != null) {
     if (!argResults['padding']) {
-      // The result itself doesn't have padding, so we need to add it here.
       print('');
     }
     print('  Histogram:');
-    print(result.histogram);
+    print(result.finalResult!.histogram);
   }
 
-  if (argResults['percentiles'] && !result.isInvalid) {
+  if (argResults['percentiles'] &&
+      result.isStochastic &&
+      result.finalResult != null &&
+      !result.finalResult!.isInvalid) {
     print('Percentiles:');
-    print(result.percentilesString);
+    print(result.finalResult!.percentilesString);
   }
 
   return 0;
 }
 
 const _help = r'''
-Run this executable with the formula you're trying to compute. For example:
+Calculate mathematical formulas with uncertainty and multi-statement variables.
 
+Examples:
   $ unsure "4~6 * 1~2"
+  $ unsure "revenue = 50~60k; cost = 20~30k; profit = revenue - cost"
+  $ unsure -v "a = 10~20; b = 5~10; a + b"
 
+Multi-line input via stdin / heredoc:
+  $ unsure << 'EOF'
+  users = 10~50k
+  conv = 2~5%
+  arpu = 10+-2
+  users * conv * arpu
+  EOF
 ''';

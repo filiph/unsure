@@ -36,7 +36,19 @@ _Avoid_: Chart, frequency plot
 A set of values at specific sample percentage ranks across the distribution of a **Result**.
 _Avoid_: Quantiles, percentile table
 
+**Napkin**:
+A multi-statement calculation composed of sequential **Assignments** and an optional final **Formula**, evaluated either deterministically or through joint Monte Carlo simulation.
+_Avoid_: Script, document, notebook
+
+**Assignment**:
+A named statement (`variable = formula`) within a **Napkin** that binds an identifier to a **Formula** evaluated once per simulation iteration.
+_Avoid_: Equation, declaration, definition
+
+**Correlated Variable**:
+A named variable in a **Napkin** whose sampled value is fixed per Monte Carlo iteration across all downstream references within that sample.
+_Avoid_: Linked variable, shared draw
+
 ## Example Dialogue
 
-Dev: "The user entered `0 * 1~2`. Is that evaluated via Monte Carlo simulation?"
-Domain Expert: "No, `0 * 1~2` is a **Deterministic Formula** because the multiplication node is a **Provably Deterministic Term** that absorbs the range. It emits `0` immediately without simulation. However, if a formula cannot be proven deterministic upfront but its simulation yields identical values across all samples, it produces a **Degenerate Distribution**."
+Dev: "When the user writes `revenue = 100~200; cost = 50~80; profit = revenue - cost; margin = profit / revenue`, does `revenue` get drawn twice in `margin = profit / revenue`?"
+Domain Expert: "No, `revenue` is a **Correlated Variable** in the **Napkin**. Within each Monte Carlo sample iteration, `revenue` is sampled once and held invariant across both `profit` and `margin`. Therefore, `profit` and `revenue` remain strictly correlated across the joint distribution."

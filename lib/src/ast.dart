@@ -247,6 +247,13 @@ class NormalDistributionNode extends AstNode {
   double emit() => range.next();
 }
 
+class RangeBoundError extends ArgumentError {
+  final int position;
+
+  RangeBoundError(this.position, String bound)
+      : super('Cannot create a range with stochastic $bound');
+}
+
 class RangeNode extends AstNode {
   final Range range;
 
@@ -287,16 +294,93 @@ class TangentFunctionNode extends MathFunctionNode {
   double compute(double a) => math.tan(a / 180 * math.pi);
 }
 
+class AbsFunctionNode extends MathFunctionNode {
+  AbsFunctionNode(super.a);
+
+  @override
+  double compute(double a) => a.abs();
+}
+
+class ExpFunctionNode extends MathFunctionNode {
+  ExpFunctionNode(super.a);
+
+  @override
+  double compute(double a) => math.exp(a);
+}
+
+class FloorFunctionNode extends MathFunctionNode {
+  FloorFunctionNode(super.a);
+
+  @override
+  double compute(double a) => a.floorToDouble();
+}
+
+class CeilFunctionNode extends MathFunctionNode {
+  CeilFunctionNode(super.a);
+
+  @override
+  double compute(double a) => a.ceilToDouble();
+}
+
+class RoundFunctionNode extends MathFunctionNode {
+  RoundFunctionNode(super.a);
+
+  @override
+  double compute(double a) => a.roundToDouble();
+}
+
+class LogFunctionNode extends MathFunctionNode {
+  LogFunctionNode(super.a);
+
+  @override
+  double compute(double a) => math.log(a);
+}
+
+class Log10FunctionNode extends MathFunctionNode {
+  Log10FunctionNode(super.a);
+
+  @override
+  double compute(double a) => math.log(a) / math.ln10;
+}
+
+class MinFunctionNode extends MathOperationNode {
+  MinFunctionNode(super.a, super.b);
+
+  @override
+  double compute(double a, double b) => math.min(a, b);
+}
+
+class MaxFunctionNode extends MathOperationNode {
+  MaxFunctionNode(super.a, super.b);
+
+  @override
+  double compute(double a, double b) => math.max(a, b);
+}
+
+abstract interface class VariableValueProvider {
+  double? getValue(String name);
+}
+
 class VariableNode extends AstNode {
   final String variableName;
 
   final FormulaAst formula;
 
-  const VariableNode(this.variableName, this.formula);
+  final VariableValueProvider? valueProvider;
+
+  // Classify the original binding before runtime assignments can shadow it.
+  VariableNode(this.variableName, this.formula, {this.valueProvider})
+      : isStochastic = formula.isStochastic;
 
   @override
-  bool get isStochastic => formula.isStochastic;
+  final bool isStochastic;
 
   @override
-  double emit() => formula.emit();
+  double emit() {
+    if (valueProvider != null) {
+      final value = valueProvider!.getValue(variableName);
+      if (value != null) return value;
+    }
+    return formula.emit();
+  }
 }
