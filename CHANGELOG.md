@@ -1,3 +1,28 @@
+## 0.6.0
+
+- Add **napkin** calculations: multi-statement input of `variable = formula`
+  assignments (separated by `;` or newlines) followed by a final expression,
+  e.g. `revenue = 50~80K; cost = 20~50K; revenue - cost`
+  (new `NapkinParser` and `Napkin` classes in `package:unsure`)
+- Napkin variables are sampled once per Monte Carlo iteration and reused
+  across all references, so correlated expressions stay correlated:
+  `x = 10~20; x - x` is exactly `0`
+- Add math functions: `abs`, `exp`, `log`/`ln`, `log10`, `sqrt`, `sin`, `cos`,
+  `tan`, `floor`, `ceil`, `round`, and multi-argument `min(a, b)` / `max(a, b)`
+- Add built-in constants `pi`, `tau`, `e`
+- CLI reads the calculation from arguments or stdin (e.g. a heredoc), prints
+  just the final result by default, and gains `-v`/`--verbose` to show the
+  state of every assigned variable
+- CLI parse errors now print a caret (`^`) at the exact failure position and
+  exit with a non-zero code
+- Fix stochastic formulas that evaluate to a single number (e.g. `0 * 10~20`
+  or `10~10`): provably deterministic terms are now evaluated directly, and
+  zero-variance simulation results are reported as a degenerate distribution
+  instead of crashing when rendering the histogram
+- Fix `x+-0` (zero-spread range) not being auto-converted to the plain value
+- Migrate the web example to Jaspr, and make `x` work as multiplication in the
+  web UI again
+
 ## 0.5.0
 
 - Upgrade SDK constraint to Dart 3 (`>=3.14.0-0 <4.0.0`)
